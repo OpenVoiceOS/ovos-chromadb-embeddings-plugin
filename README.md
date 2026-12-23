@@ -1,139 +1,102 @@
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/OpenVoiceOS/ovos-chromadb-embeddings-plugin)
 
 # ovos-chromadb-embeddings-plugin
+<!-- agent-hint
+covers: what the plugin does, how to install it, its entry point, its config keys and one example
+source: ovos_chromadb_embeddings/__init__.py, pyproject.toml, examples/quickstart.py
+generated: no
+verify: python3 docs/check_examples.py
+see: docs/index.md
+-->
 
-ChromaDB-backed `EmbeddingsDB` vector store plugin for [OpenVoiceOS](https://openvoiceos.org).
+This [OpenVoiceOS](https://openvoiceos.org) plugin is a vector store on [ChromaDB](https://www.trychroma.com/).
+It implements the `EmbeddingsDB` class of `ovos-plugin-manager`.
+It stores and searches vectors, and it does not compute them.
+
+A second component computes the vectors.
+For text, an example is the `ovos-gguf-embeddings-plugin` entry point of [ovos-gguf-plugin](https://github.com/OpenVoiceOS/ovos-gguf-plugin).
+For voices, an example is [ovos-voice-embeddings-plugin](https://github.com/OpenVoiceOS/ovos-voice-embeddings-plugin).
 
 ## Install
 
 ```bash
-pip install ovos-chromadb-embeddings-plugin
+uv pip install --prerelease=allow ovos-chromadb-embeddings-plugin
 ```
 
-## What is an EmbeddingsDB?
+The flag is necessary because the stable release 0.0.0 on PyPI does not have the `config` argument or the collections.
+Install the package in the Python environment of the program that uses the store.
 
-`EmbeddingsDB` is the abstract base class from `ovos-plugin-manager` for vector stores.
-Plugins implementing it are discovered automatically by OPM under the entry-point group `opm.embeddings`.
-This plugin registers as:
+## Configuration
 
+The plugin registers this entry point.
+
+| Entry point group | Name | Class |
+| :--- | :--- | :--- |
+| `opm.embeddings` | `ovos-chromadb-embeddings-plugin` | `ovos_chromadb_embeddings:ChromaEmbeddingsDB` |
+
+The plugin does not read `mycroft.conf`.
+The program that loads the store gives it a `config` dict.
+
+One such program is the persona memory plugin `ovos-memory-plugin-local-rag`.
+In an [ovos-persona](https://github.com/OpenVoiceOS/ovos-persona) persona file, this block selects the store and sets its directory.
+The persona file also needs its other keys, such as `handlers`.
+
+```json
+{
+  "memory_module": "ovos-memory-plugin-local-rag",
+  "ovos-memory-plugin-local-rag": {
+    "embeddings_db_plugin": "ovos-chromadb-embeddings-plugin",
+    "embeddings_db_config": {
+      "path": "/home/ovos/.local/share/ovos/chromadb"
+    }
+  }
+}
 ```
-opm.embeddings → ovos-chromadb-embeddings-plugin → ChromaEmbeddingsDB
+
+This memory setup is in prereleases of the two packages.
+
+```bash
+uv pip install --prerelease=allow ovos-persona 'ovos-memory-plugins[local-rag]'
 ```
 
-OVOS subsystems call `OVOSPluginFactory.get_plugin("opm.embeddings")` to obtain a
-configured store without coupling to a specific backend, so any `EmbeddingsDB` plugin
-(ChromaDB here, or e.g. [qdrant](https://github.com/OpenVoiceOS/ovos-qdrant-embeddings-plugin))
-is a drop-in swap.
+The `config` dict has these keys.
 
-## Where this fits in OVOS
+| Key | Default | Effect |
+| :--- | :--- | :--- |
+| `path` | `"./chromadb_storage"` | The directory of the local database. A relative path starts at the working directory of the process. |
+| `host` | none | The host of a ChromaDB server. When the dict has this key, the plugin uses the server and ignores `path`. |
+| `port` | `8000` | The port of the server. The plugin reads it only with `host`. |
+| `default_collection_name` | `"embeddings"` | The collection that the plugin creates at start. A call without `collection_name` uses it. |
 
-This plugin is the **vector store** half of the stack. It stores and searches vectors but
-does not produce them. Pair it with an embedding producer such as
-[ovos-gguf-embeddings-plugin](https://github.com/OpenVoiceOS/ovos-gguf-embeddings-plugin)
-(text → vectors), or the [face](https://github.com/OpenVoiceOS/ovos-face-embeddings-plugin)
-/ [voice](https://github.com/OpenVoiceOS/ovos-voice-embeddings-plugin) embedders.
-
-Concrete consumers that can be backed by this store:
-
-| Consumer | Uses the store for |
-|---|---|
-| [ovos-persona-server](https://github.com/OpenVoiceOS/ovos-persona-server) | RAG: the OpenAI-compatible Files / Vector-Stores / `/search` endpoints |
-| [ovos-memory-plugins](https://github.com/OpenVoiceOS/ovos-memory-plugins) | long-term semantic memory for a persona |
-| face / voice recognition | nearest-neighbour identity lookup over enrolment vectors |
-
-It is local-first: in persistent mode it runs fully offline on a CPU with no server.
-
-## Quickstart
+## Example
 
 ```python
-import tempfile, numpy as np
+import tempfile
+
+import numpy as np
 from ovos_chromadb_embeddings import ChromaEmbeddingsDB
 
 with tempfile.TemporaryDirectory() as tmp:
     db = ChromaEmbeddingsDB(config={"path": tmp})
 
-    # Store a few 4-d vectors
-    db.add_embeddings("apple",  np.array([0.9, 0.1, 0.0, 0.0]))
-    db.add_embeddings("banana", np.array([0.0, 0.9, 0.1, 0.0]))
-    db.add_embeddings("cherry", np.array([0.0, 0.0, 0.9, 0.1]))
+    db.add_embeddings("apple", np.array([0.9, 0.1, 0.0, 0.0], dtype=np.float32))
+    db.add_embeddings("banana", np.array([0.0, 0.9, 0.1, 0.0], dtype=np.float32))
+    db.add_embeddings("cherry", np.array([0.0, 0.0, 0.9, 0.1], dtype=np.float32))
 
-    # Nearest-neighbour query
-    query = np.array([0.85, 0.15, 0.0, 0.0])
-    results = db.query(query, top_k=2)
-    # → [("apple", 0.003...), ("banana", 0.45...)]
-    print(results[0][0])  # "apple"
+    results = db.query(np.array([0.85, 0.15, 0.0, 0.0], dtype=np.float32), top_k=2)
+    print(results[0][0])  # apple
 ```
 
-`query` returns `(id, distance)` tuples ordered nearest-first. The score is a **distance**,
-not a similarity. **Lower is closer** for the default `cosine` metric (and for `l2`). Change
-the metric with `hnsw:space` (see [Configuration](#configuration)). The query vector must have
-the same dimensionality as the stored vectors.
-
-## Configuration
-
-Pass a `config` dict to `ChromaEmbeddingsDB(config=...)` or set it in your OVOS
-configuration under the plugin key.
-
-| Key | Type | Default | Description |
-|---|---|---|---|
-| `path` | `str` | `"./chromadb_storage"` | Local persistence directory (PersistentClient mode). |
-| `host` | `str` | none | Remote ChromaDB server host. When set, uses HttpClient instead of PersistentClient. |
-| `port` | `int` | `8000` | Port for the remote ChromaDB server (HttpClient mode only). |
-| `default_collection_name` | `str` | `"embeddings"` | Name of the collection created/used on init. |
-| `hnsw:space` | `str` | `"cosine"` | Distance metric for HNSW index. Accepted: `"cosine"`, `"l2"`, `"ip"`. Set via collection metadata. |
-
-### Local (persistent) mode
-
-```python
-db = ChromaEmbeddingsDB(config={"path": "/var/lib/ovos/chromadb"})
-```
-
-### Remote server mode
-
-```python
-db = ChromaEmbeddingsDB(config={"host": "192.168.1.10", "port": 8000})
-```
-
-## API overview
-
-| Method | Description |
-|---|---|
-| `add_embeddings(key, embedding, metadata, collection_name)` | Upsert a single vector. |
-| `add_embeddings_batch(keys, embeddings, metadata, collection_name)` | Upsert a list of vectors. |
-| `get_embeddings(key, collection_name, return_metadata)` | Retrieve a vector by key. |
-| `get_embeddings_batch(keys, collection_name, return_metadata)` | Retrieve multiple vectors. |
-| `delete_embeddings(key, collection_name)` | Delete a vector by key. |
-| `delete_embeddings_batch(keys, collection_name)` | Delete multiple vectors. |
-| `query(embedding, top_k, return_metadata, collection_name)` | ANN search, returns `[(id, distance)]`. |
-| `create_collection(name, metadata)` | Create (or get) a named collection. |
-| `get_collection(name)` | Retrieve a collection handle (raises `ValueError` if absent). |
-| `delete_collection(name)` | Drop a collection. |
-| `list_collections()` | List all collections. |
-| `count_embeddings_in_collection(collection_name)` | Count stored vectors. |
+`query` returns `(id, distance)` tuples.
+A lower distance is a closer match.
 
 ## Documentation
 
-- [`docs/configuration.md`](docs/configuration.md): full config reference (local vs remote, distance metrics)
-- [`docs/usage.md`](docs/usage.md): collections, CRUD, batch ops, metadata, numpy in/out
-
-## Examples
-
-- [`examples/quickstart.py`](examples/quickstart.py): add vectors + query
-- [`examples/collections.py`](examples/collections.py): multi-collection workflow
-- [`examples/remote_server.py`](examples/remote_server.py): HttpClient usage
-
-## Testing
-
-```bash
-pip install -e ".[test]"
-pytest test/ -v
-```
-
-The test suite uses a temporary `PersistentClient` with no network access.
-`test/test_e2e.py` runs a real end-to-end flow (add → query → verify nearest neighbour)
-using a small deterministic local embedder so it passes in CI without model downloads.
-
----
+| Page | What you get there |
+| :--- | :--- |
+| [Configuration](docs/configuration.md) | local and server mode, the distance metric, and the OpenVoiceOS components that load the store |
+| [Use from Python](docs/usage.md) | collections, add, read, query, delete, and the method list |
+| [Technical manual](https://openvoiceos.github.io/beta-technical-manual/agent-plugins-reference/) | this plugin in the list of agent plugins |
 
 ## Credits
 
@@ -142,7 +105,7 @@ sponsored by VisioLab. The [NGI0 Commons Fund](https://nlnet.nl/commonsfund) / [
 
 <img src="https://github.com/user-attachments/assets/809588a2-32a2-406c-98c0-f88bf7753cb4" width="220" alt="VisioLab"/>
 
-> This work was sponsored by VisioLab, part of [Royal Dutch Visio](https://visio.org/). Royal Dutch Visio is the test, education, and research center in the field of (innovative) assistive technology for blind and visually impaired people and professionals. We explore (new) technological developments such as Voice, VR and AI and make the knowledge and expertise we gain available to everyone.
+> This work was sponsored by VisioLab, part of [Royal Dutch Visio](https://visio.org/). Royal Dutch Visio is the test, education, and research center in the field of (innovative) assistive technology for blind and visually impaired people and professionals. We explore technological developments such as Voice, VR and AI and make the knowledge and expertise we gain available to everyone.
 
 [![NGI0 Commons Fund](./ngi.png)](https://nlnet.nl/project/OpenVoiceOS)
 
@@ -151,3 +114,7 @@ a fund established by [NLnet](https://nlnet.nl) with financial support from the
 European Commission's [Next Generation Internet](https://ngi.eu) programme, under
 the aegis of [DG Communications Networks, Content and Technology](https://commission.europa.eu/about-european-commission/departments-and-executive-agencies/communications-networks-content-and-technology_en)
 under grant agreement No [101135429](https://cordis.europa.eu/project/id/101135429).
+
+## License
+
+[MIT](LICENSE)
