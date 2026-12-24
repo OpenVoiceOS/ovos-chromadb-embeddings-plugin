@@ -1,142 +1,149 @@
-# Usage
+# Use from Python
+<!-- agent-hint
+covers: how to load the store, use collections, add, read, query and delete vectors, and the method signatures
+source: ovos_chromadb_embeddings/__init__.py, test/test_chromadb.py, pyproject.toml
+generated: no
+verify: python3 docs/check_examples.py
+see: configuration.md
+-->
 
-All examples assume a `ChromaEmbeddingsDB` instance called `db`.
-Embeddings are `numpy.ndarray` of `float32`. All vectors in a collection must share the same dimensionality.
+This page shows each task with `ChromaEmbeddingsDB` and lists its methods.
 
-## Initialisation
+## Make a store
+
+Import the class, and give it a `config` dict.
+The [configuration page](configuration.md) lists the keys.
 
 ```python
 import tempfile
+
+import numpy as np
 from ovos_chromadb_embeddings import ChromaEmbeddingsDB
 
-tmp = tempfile.mkdtemp()
-db = ChromaEmbeddingsDB(config={"path": tmp})
+db = ChromaEmbeddingsDB(config={"path": tempfile.mkdtemp()})
 ```
 
-On init the default collection (key: `default_collection_name`) is created if absent.
+As an alternative, load the class by its entry point name through `ovos-plugin-manager`.
 
----
+```python
+from ovos_plugin_manager.embeddings import load_embeddings_db_plugin
+
+store_class = load_embeddings_db_plugin("ovos-chromadb-embeddings-plugin")
+db = store_class(config={"path": "/tmp/chroma-demo"})
+```
+
+`load_embeddings_db_plugin` returns `None` when it does not find the plugin.
 
 ## Collections
 
-Collections are independent namespaces for vectors. Think of them as tables.
+A collection is a separate set of vectors with its own distance metric.
+The plugin creates only the default collection at start.
+Create each other collection before you use it.
+`get_collection` and the methods for vectors raise `ValueError` when the collection does not exist.
 
 ```python
-# Create
 db.create_collection("faces")
 db.create_collection("voices", metadata={"hnsw:space": "l2"})
 
-# List
-for col in db.list_collections():
-    print(col.name)
+for collection in db.list_collections():
+    print(collection.name)
 
-# Get handle
-col = db.get_collection("faces")  # raises ValueError if absent
-
-# Delete
+faces = db.get_collection("faces")
 db.delete_collection("faces")
 ```
 
----
+`create_collection` returns the collection, and it also does so when the collection exists.
+If you delete the default collection, a call without `collection_name` raises `ValueError` until you create it again.
 
-## Storing embeddings
+## Add vectors
 
-### Single upsert
+A vector is a `numpy.ndarray` or a list of numbers.
+Each vector has a key.
+If the key exists in the collection, the new vector replaces the old one.
 
 ```python
-import numpy as np
+vector = np.array([0.1, 0.2, 0.3, 0.4], dtype=np.float32)
 
-vec = np.array([0.1, 0.2, 0.3, 0.4], dtype=np.float32)
-db.add_embeddings("user:42", vec, metadata={"name": "Alice"})
+db.add_embeddings("user:42", vector, metadata={"name": "Alice"})
+db.add_embeddings("speaker:7", vector, collection_name="voices")
+
+db.add_embeddings_batch(
+    ["item:1", "item:2"],
+    [vector, vector * 2],
+    metadata=[{"tag": "a"}, {"tag": "b"}],
+)
 ```
 
-- `key` must be unique within the collection. Calling `add_embeddings` with an existing key **updates** the vector.
-- `metadata` values must be `str`, `int`, or `float` (ChromaDB limitation).
+ChromaDB requires that all vectors of one collection have the same length.
+ChromaDB also limits the types of the metadata values.
 
-### Batch upsert
+## Read vectors
 
 ```python
-keys = ["item:1", "item:2", "item:3"]
-vecs = [np.random.rand(4).astype(np.float32) for _ in range(3)]
-meta = [{"tag": "a"}, {"tag": "b"}, {"tag": "c"}]
+embedding = db.get_embeddings("user:42")
+embedding, metadata = db.get_embeddings("user:42", return_metadata=True)
 
-db.add_embeddings_batch(keys, vecs, metadata=meta)
+for key, embedding, metadata in db.get_embeddings_batch(["item:1", "item:2"], return_metadata=True):
+    print(key, embedding.shape, metadata)
 ```
 
-### Targeting a non-default collection
+`get_embeddings` returns a `numpy.ndarray`.
+For a key that does not exist, it returns `None`, or `(None, None)` with `return_metadata=True`.
 
-Pass `collection_name` to any method:
+`get_embeddings_batch` returns one tuple for each key that it finds, and it leaves out a missing key.
+Read the key from each tuple, and do not assume the order of your list.
+
+## Query
+
+`query` finds the vectors that are nearest to your vector.
 
 ```python
-db.add_embeddings("speaker:7", vec, collection_name="voices")
+query_vector = np.array([0.12, 0.22, 0.31, 0.41], dtype=np.float32)
+
+for key, distance in db.query(query_vector, top_k=5):
+    print(key, distance)
+
+for key, distance, metadata in db.query(query_vector, top_k=5, return_metadata=True):
+    print(key, distance, metadata)
 ```
 
----
+A lower distance is a closer match.
+The value depends on the [distance metric](configuration.md#distance-metric) of the collection.
 
-## Retrieving embeddings
-
-```python
-# Returns np.ndarray or None
-emb = db.get_embeddings("user:42")
-
-# Also return metadata
-emb, meta = db.get_embeddings("user:42", return_metadata=True)
-
-# Batch retrieval: returns list of (key, embedding) or (key, embedding, metadata)
-results = db.get_embeddings_batch(["item:1", "item:2"], return_metadata=True)
-for key, emb, meta in results:
-    print(key, emb.shape, meta)
-```
-
----
-
-## Querying (nearest neighbour search)
+## Delete and count
 
 ```python
-query_vec = np.array([0.12, 0.22, 0.31, 0.41], dtype=np.float32)
-
-# Returns list of (id, distance)
-hits = db.query(query_vec, top_k=5)
-best_id, best_dist = hits[0]
-
-# Include metadata
-hits = db.query(query_vec, top_k=5, return_metadata=True)
-for id_, dist, meta in hits:
-    print(id_, dist, meta)
-```
-
-Distance values depend on `hnsw:space`:
-- `cosine`: 0 = identical direction, 2 = opposite
-- `l2`: squared Euclidean distance
-- `ip`: negated inner product (lower = more similar)
-
----
-
-## Deleting embeddings
-
-```python
-# Single
 db.delete_embeddings("user:42")
-
-# Batch
 db.delete_embeddings_batch(["item:1", "item:2"])
+
+print(db.count_embeddings_in_collection())
+print(db.count_embeddings_in_collection("voices"))
 ```
 
+## Methods
+
+| Method | Effect |
+| :--- | :--- |
+| `create_collection(name, metadata=None)` | Create a collection, or get it when it exists. |
+| `get_collection(name)` | Get a collection. |
+| `delete_collection(name)` | Delete a collection. |
+| `list_collections()` | List the collections. |
+| `add_embeddings(key, embedding, metadata=None, collection_name=None)` | Add or replace one vector, and return it. |
+| `add_embeddings_batch(keys, embeddings, metadata=None, collection_name=None)` | Add or replace many vectors. |
+| `get_embeddings(key, collection_name=None, return_metadata=False)` | Read one vector. |
+| `get_embeddings_batch(keys, collection_name=None, return_metadata=False)` | Read many vectors. |
+| `delete_embeddings(key, collection_name=None)` | Delete one vector. |
+| `delete_embeddings_batch(keys, collection_name=None)` | Delete many vectors. |
+| `query(embeddings, top_k=5, return_metadata=False, collection_name=None)` | Find the nearest vectors. |
+| `count_embeddings_in_collection(collection_name=None)` | Count the vectors of a collection. |
+
+## Example scripts
+
+| Script | What it shows |
+| :--- | :--- |
+| [quickstart.py](../examples/quickstart.py) | add vectors to a temporary store and query them |
+| [collections.py](../examples/collections.py) | two collections with different metrics |
+| [remote_server.py](../examples/remote_server.py) | server mode, with the `CHROMA_HOST` and `CHROMA_PORT` variables of the script |
+
 ---
-
-## Counting
-
-```python
-n = db.count_embeddings_in_collection()               # default collection
-n = db.count_embeddings_in_collection("voices")       # named collection
-```
-
----
-
-## Numpy in / out
-
-All embedding inputs accept `np.ndarray` or plain Python `list[float]`.
-All outputs are `np.ndarray` (converted from ChromaDB's internal list representation).
-
----
-[← Configuration](configuration.md) · [Home](../README.md)
+[← Configuration](configuration.md) · [Home](index.md)
