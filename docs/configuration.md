@@ -57,8 +57,14 @@ db = ChromaEmbeddingsDB(config={
 
 The server must answer when you make the object, because the plugin creates the default collection at that time.
 
-The plugin connects with plain HTTP.
-The `config` dict has no key for TLS or for authentication.
+The plugin gives `host` and `port` to the ChromaDB HTTP client with `ssl=False`.
+When `host` is a host name or an IP address, the client connects with plain HTTP.
+
+`host` can also be a full URL, such as `https://chroma.example.com`.
+ChromaDB then uses the scheme of the URL and ignores `port`.
+If the server does not listen on the standard port of that scheme, put the port in the URL.
+
+The `config` dict has no separate key for TLS, and it has no key for authentication.
 The plugin uses the default tenant and the default database of ChromaDB.
 
 The `chromadb` package has a command that starts a server.
