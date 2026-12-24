@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1a2](https://github.com/OpenVoiceOS/ovos-chromadb-embeddings-plugin/tree/0.3.1a2) (2026-12-24)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-chromadb-embeddings-plugin/compare/0.3.1a1...0.3.1a2)
+
+**Merged pull requests:**
+
+- docs: rewrite the README and add a docs folder [\#31](https://github.com/OpenVoiceOS/ovos-chromadb-embeddings-plugin/pull/31) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.3.1a1](https://github.com/OpenVoiceOS/ovos-chromadb-embeddings-plugin/tree/0.3.1a1) (2026-10-22)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-chromadb-embeddings-plugin/compare/0.3.0a6...0.3.1a1)
